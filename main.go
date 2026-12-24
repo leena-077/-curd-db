@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
+	"strings"
 
 	_ "github.com/lib/pq"
 )
@@ -97,22 +99,104 @@ func addStudent(w http.ResponseWriter, r *http.Request) {
 
 	json.NewEncoder(w).Encode(s)
 }
+
+// PUT METHOD
+func updateStudent(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+
+	if len(parts) != 2 || parts[0] != "students" {
+		http.Error(w, "Invalid student ID", http.StatusBadRequest)
+		return
+	}
+
+	id, err := strconv.Atoi(parts[1])
+	if err != nil {
+		http.Error(w, "Invalid student ID", http.StatusBadRequest)
+		return
+	}
+
+	var s Student
+	err = json.NewDecoder(r.Body).Decode(&s)
+	if err != nil {
+		http.Error(w, "Invalid JSON", http.StatusBadRequest)
+		return
+	}
+
+	err = db.QueryRow(
+		`UPDATE students
+         SET name = $1, age = $2, department = $3
+         WHERE id = $4
+         RETURNING id, name, age, department`,
+		s.Name, s.Age, s.Department, id,
+	).Scan(&s.ID, &s.Name, &s.Age, &s.Department)
+
+	if err == sql.ErrNoRows {
+		http.Error(w, "Student not found", http.StatusNotFound)
+		return
+	}
+
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(s)
+}
+
+// DELETE METHOD
+func deleteStudent(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+
+	if len(parts) != 2 || parts[0] != "students" {
+		http.Error(w, "Invalid student ID", http.StatusBadRequest)
+		return
+	}
+
+	id, err := strconv.Atoi(parts[1])
+	if err != nil {
+		http.Error(w, "Invalid student ID", http.StatusBadRequest)
+		return
+	}
+
+	result, err := db.Exec("DELETE FROM students WHERE id = $1", id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	if rowsAffected == 0 {
+		http.Error(w, "Student not found", http.StatusNotFound)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
 func main() {
 
 	connectDB()
 
-	http.HandleFunc("/students", func(w http.ResponseWriter, r *http.Request) {
-
+	http.HandleFunc("/students/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			getStudents(w, r)
 		} else if r.Method == http.MethodPost {
 			addStudent(w, r)
+		} else if r.Method == http.MethodPut {
+			updateStudent(w, r)
+		} else if r.Method == http.MethodDelete {
+			deleteStudent(w, r)
 		} else {
-			http.Error(w, "Method not allowed", 405)
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		}
 	})
-	
-	fmt.Println("Server running on http://localhost:8080")
 
+	log.Println("Server started at :8080")
 	log.Fatal(http.ListenAndServe(":8080", nil))
+
 }
