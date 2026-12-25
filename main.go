@@ -72,6 +72,40 @@ func getStudents(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(students)
 }
 
+// GET STUDENT BY ID
+func getStudentByID(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+
+	if len(parts) != 2 || parts[0] != "students" {
+		http.Error(w, "Invalid student ID", http.StatusBadRequest)
+		return
+	}
+
+	id, err := strconv.Atoi(parts[1])
+	if err != nil {
+		http.Error(w, "Invalid student ID", http.StatusBadRequest)
+		return
+	}
+
+	var s Student
+	err = db.QueryRow(
+		"SELECT id, name, age, department FROM students WHERE id = $1",
+		id,
+	).Scan(&s.ID, &s.Name, &s.Age, &s.Department)
+
+	if err == sql.ErrNoRows {
+		http.Error(w, "Student not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(s)
+}
+
 // POST METHOD
 func addStudent(w http.ResponseWriter, r *http.Request) {
 
@@ -178,23 +212,49 @@ func deleteStudent(w http.ResponseWriter, r *http.Request) {
 
 	w.WriteHeader(http.StatusNoContent)
 }
+
 func main() {
 
 	connectDB()
 
-	http.HandleFunc("/students/", func(w http.ResponseWriter, r *http.Request) {
+	studentHandler := func(w http.ResponseWriter, r *http.Request) {
+		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		isCollection := len(parts) == 1 && parts[0] == "students"
+		isStudent := len(parts) == 2 && parts[0] == "students"
+
 		if r.Method == http.MethodGet {
-			getStudents(w, r)
+			switch {
+			case isCollection:
+				getStudents(w, r)
+			case isStudent:
+				getStudentByID(w, r)
+			default:
+				http.Error(w, "Invalid student route", http.StatusBadRequest)
+			}
 		} else if r.Method == http.MethodPost {
-			addStudent(w, r)
+			if isCollection {
+				addStudent(w, r)
+			} else {
+				http.Error(w, "Use /students to create a student", http.StatusBadRequest)
+			}
 		} else if r.Method == http.MethodPut {
-			updateStudent(w, r)
+			if isStudent {
+				updateStudent(w, r)
+			} else {
+				http.Error(w, "Invalid student ID", http.StatusBadRequest)
+			}
 		} else if r.Method == http.MethodDelete {
-			deleteStudent(w, r)
+			if isStudent {
+				deleteStudent(w, r)
+			} else {
+				http.Error(w, "Invalid student ID", http.StatusBadRequest)
+			}
 		} else {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		}
-	})
+	}
+
+	http.HandleFunc("/students/", studentHandler)
 
 	log.Println("Server started at :8080")
 	log.Fatal(http.ListenAndServe(":8080", nil))
